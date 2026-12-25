@@ -44,6 +44,7 @@ jobs:
           lsblk -o NAME,TYPE,MOUNTPOINTS
           exit 1
       - run: |
+          ${{ runner.os == 'Windows' && '$PSNativeCommandUseErrorActionPreference = $true' || 'set -e' }}
           # ${{ matrix.command }} centos
           ${{ matrix.command }} almalinux
           # ${{ matrix.command }} rocky

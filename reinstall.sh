@@ -1689,7 +1689,12 @@ Continue?
             else
                 ci_type=nocloud
             fi
-            set_osvar img "$cdimage_mirror/cloud/$codename/latest/debian-$releasever-$ci_type-$basearch_alt.qcow2"
+            # Forky publishes daily builds until Debian 14 is released.
+            if [ "$releasever" = 14 ]; then
+                set_osvar img "$cdimage_mirror/cloud/$codename/daily/latest/debian-$releasever-$ci_type-$basearch_alt-daily.qcow2"
+            else
+                set_osvar img "$cdimage_mirror/cloud/$codename/latest/debian-$releasever-$ci_type-$basearch_alt.qcow2"
+            fi
         else
             # 传统安装
             if [ "$releasever" = 14 ]; then

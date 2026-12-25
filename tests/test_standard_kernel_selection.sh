@@ -10,7 +10,7 @@ source <(sed -n '/^get_ubuntu_kernel_flavor() {/,/^}/p' "$root/trans.sh")
 is_in_china() { return 1; }
 is_use_cloud_image() { [ "$image_mode" = cloud ]; }
 is_virt() { [ "$machine" = virtual ]; }
-set_osvar() { if [ "$1" = kernel ]; then selected=$2; fi; }
+set_osvar() { if [ "$1" = kernel ]; then selected=$2; elif [ "$1" = img ]; then image=$2; fi; }
 error_and_exit() { fail "$*"; }
 warn() { fail 'Unexpected interactive installer prompt.'; }
 confhome=https://example.invalid/reinstall
@@ -25,6 +25,14 @@ for releasever in 13 9 10 11 12 14; do
                 flavour=-cloud
                 selected=
                 setos_debian
+                case "$releasever:$image_mode" in
+                    14:cloud) expected="forky/daily/latest/debian-14-nocloud-$basearch_alt-daily.qcow2" ;;
+                    13:cloud) expected="trixie/latest/debian-13-nocloud-$basearch_alt.qcow2" ;;
+                    *) expected= ;;
+                esac
+                if [ -n "$expected" ]; then
+                    [ "$image" = "https://cdimage.debian.org/images/cloud/$expected" ] || fail "Wrong image: $image"
+                fi
                 [ "$selected" = "linux-image-$basearch_alt" ] ||
                     fail "Debian $releasever $basearch_alt $image_mode $machine selected $selected."
             done
