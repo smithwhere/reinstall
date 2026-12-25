@@ -186,6 +186,44 @@ show_url_in_args() {
     done
 }
 
+# 仅下载仓库内的辅助文件。完整下载后再输出，避免重试时拼接脚本。
+download_repo_file() (
+    local file=$1 dest=${2:--} tmp url status ret attempt
+    local -a headers=()
+    is_have_cmd curl || install_pkg curl
+    tmp=$(mktemp) || return 1
+    trap 'rm -f "$tmp"' EXIT
+    url="$confhome/$file"
+    for attempt in 1 2 3 4; do
+        echo "$url" >&2
+        if status=$(command curl -fsSL --connect-timeout 10 "${headers[@]}" \
+            -o "$tmp" -w '%{http_code}' "$url"); then
+            if [ "$status" = 200 ] && [ -s "$tmp" ]; then
+                if [ "$dest" = - ]; then
+                    cat "$tmp"
+                else
+                    cat "$tmp" >"$dest"
+                fi
+                return $?
+            fi
+            ret=1
+        else
+            ret=$?
+        fi
+        if [ "$attempt" = 1 ] && [ "$confhome" = https://raw.githubusercontent.com/smithwhere/reinstall/main ]; then
+            url="https://api.github.com/repos/smithwhere/reinstall/contents/$file?ref=main"
+            headers=(-H 'Accept: application/vnd.github.raw+json')
+            continue
+        fi
+        case "$status" in
+            429 | 500 | 502 | 503 | 504) ;;
+            4*) return "$ret" ;;
+        esac
+        [ "$attempt" = 4 ] || sleep "$attempt"
+    done
+    return "$ret"
+)
+
 curl() {
     is_have_cmd curl || install_pkg curl
 
@@ -728,7 +766,7 @@ wmic() {
     fi
 
     if ! [ -f "$tmp/wmic.ps1" ]; then
-        curl -Lo "$tmp/wmic.ps1" "$confhome/wmic.ps1"
+        download_repo_file wmic.ps1 "$tmp/wmic.ps1"
     fi
 
     powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass \
@@ -3597,7 +3635,7 @@ build_extra_cmdline() {
 
 echo_tmp_ttys() {
     if false; then
-        curl -L $confhome/ttys.sh | sh -s "console="
+        download_repo_file ttys.sh | sh -s "console="
     else
         case "$basearch" in
         x86_64) echo "console=ttyS0,115200n8 console=tty0" ;;
@@ -3996,17 +4034,17 @@ EOF
     create_can_use_cloud_kernel_sh can_use_cloud_kernel.sh
 
     # 下载 fix-eth-name 脚本
-    curl -LO "$confhome/fix-eth-name.sh"
-    curl -LO "$confhome/fix-eth-name.service"
+    download_repo_file fix-eth-name.sh fix-eth-name.sh
+    download_repo_file fix-eth-name.service fix-eth-name.service
 
     # 有段时间 kali initrd 删除了原版 wget
     # 但 initrd 的 busybox wget 又不支持 https
     # 因此改成在这里下载
-    curl -LO "$confhome/get-xda.sh"
-    curl -LO "$confhome/ttys.sh"
+    download_repo_file get-xda.sh get-xda.sh
+    download_repo_file ttys.sh ttys.sh
     if [ -n "$frpc_config" ]; then
-        curl -LO "$confhome/get-frpc-url.sh"
-        curl -LO "$confhome/frpc.service"
+        download_repo_file get-frpc-url.sh get-frpc-url.sh
+        download_repo_file frpc.service frpc.service
     fi
 
     # 可以节省一点内存？
@@ -4422,14 +4460,14 @@ mod_initrd() {
     zcat /reinstall-initrd | cpio -idm \
         $(is_in_windows && echo --nonmatching 'dev/console' --nonmatching 'dev/null')
 
-    curl -Lo $initrd_dir/trans.sh $confhome/trans.sh
+    download_repo_file trans.sh "$initrd_dir/trans.sh"
     if ! grep -iq "$SCRIPT_VERSION" $initrd_dir/trans.sh; then
         error_and_exit "
 This script is outdated, please download reinstall.sh again.
 脚本有更新，请重新下载 reinstall.sh"
     fi
 
-    curl -Lo $initrd_dir/initrd-network.sh $confhome/initrd-network.sh
+    download_repo_file initrd-network.sh "$initrd_dir/initrd-network.sh"
     chmod a+x $initrd_dir/trans.sh $initrd_dir/initrd-network.sh
 
     # 保存配置
@@ -4469,7 +4507,7 @@ This script is outdated, please download reinstall.sh again.
     # 添加自定义 windows 驱动
     if [ "$distro" = windows ] && [ -n "$custom_infs" ]; then
         # shellcheck disable=SC1090
-        . <(curl -L $confhome/windows-driver-utils.sh)
+        . <(download_repo_file windows-driver-utils.sh)
         echo "$custom_infs" | while read -r inf; do
             parse_inf_and_cp_driever "$inf" "$initrd_dir/custom_drivers" "$basearch_alt" true
         done
