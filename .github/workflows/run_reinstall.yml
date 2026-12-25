@@ -4,16 +4,18 @@ on:
   push:
     paths:
       - "reinstall.*"
+      - ".github/workflows/run_reinstall.yml"
 jobs:
   run:
     name: 运行主程序
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
         include:
           - os: ubuntu-latest
-            command: sudo bash reinstall.sh --debug --username x --password x
-            command_no_username_option: sudo bash reinstall.sh --debug
+            command: sudo bash reinstall.sh --debug --target-disk "$TEST_DISK" --username x --password x
+            command_no_username_option: sudo bash reinstall.sh --debug --target-disk "$TEST_DISK"
           - os: windows-latest
             command: ./reinstall.bat --debug --username x --password x
             command_no_username_option: ./reinstall.bat --debug
@@ -21,7 +23,26 @@ jobs:
     steps:
       - run: |
           git config --global core.autocrlf false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+      - name: Resolve boot disk on the disposable Linux runner
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Hosted runners may stripe / across several disks. Never pass
+          # an arbitrary data disk, or change production selection logic.
+          for mount in /boot/efi /boot /; do
+            source=$(findmnt -nro SOURCE -M "$mount") || continue
+            mapfile -t disks < <(lsblk -srnp -o NAME,TYPE "$source" | awk '$2 == "disk" {print $1}' | sort -u)
+            if (( ${#disks[@]} == 1 )) && [[ -b ${disks[0]} ]]; then
+              echo "TEST_DISK=${disks[0]}" >> "$GITHUB_ENV"
+              echo "Test disk ${disks[0]} from $mount"
+              exit 0
+            fi
+          done
+          echo "::error::Cannot identify a unique boot disk on this runner."
+          lsblk -o NAME,TYPE,MOUNTPOINTS
+          exit 1
       - run: |
           # ${{ matrix.command }} centos
           ${{ matrix.command }} almalinux

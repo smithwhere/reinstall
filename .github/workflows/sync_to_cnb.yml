@@ -2,17 +2,49 @@ name: 同步到 CNB
 on:
   workflow_dispatch:
   push:
+    branches: [main]
+
+permissions:
+  contents: read
+
 jobs:
-  run:
-    name: 同步到 CNB
+  mirror:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: 检查 CNB 配置
+        id: config
+        env:
+          TARGET: ${{ vars.CNB_REPOSITORY }}
+          HAS_TOKEN: ${{ secrets.CNB_TOKEN != '' }}
+        run: |
+          set -eu
+          missing=()
+          if [[ -z "$TARGET" ]]; then missing+=("仓库变量 CNB_REPOSITORY（组织/仓库）"); fi
+          if [[ "$HAS_TOKEN" != true ]]; then missing+=("仓库密钥 CNB_TOKEN"); fi
+          if (( ${#missing[@]} )); then
+            reason="未启用 CNB 同步，缺少 ${missing[*]}。请在 Settings → Secrets and variables → Actions 中配置。"
+            echo "::notice::$reason"
+            echo "$reason" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ ! "$TARGET" =~ ^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*(/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)+$ || "$TARGET" == *.git ]]; then
+            echo "::error::CNB_REPOSITORY 应为组织/仓库，不含域名或 .git 后缀"
+            exit 1
+          fi
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v6
+        if: steps.config.outputs.enabled == 'true'
         with:
           fetch-depth: 0
-      - uses: yesolutions/mirror-action@master
-        with:
-          REMOTE: https://cnb.cool/bin456789/reinstall.git
-          GIT_USERNAME: cnb
-          GIT_PASSWORD: ${{ secrets.CNB_TOKEN }}
-          PUSH_ALL_REFS: false
+          persist-credentials: false
+      - name: 推送到 CNB
+        if: steps.config.outputs.enabled == 'true'
+        env:
+          TARGET: ${{ vars.CNB_REPOSITORY }}
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -eu
+          git -c credential.helper= -c 'credential.helper=!f() { if [ "$1" = get ]; then echo username=cnb; printf "password=%s\n" "$CNB_TOKEN"; fi; }; f' \
+            push "https://cnb.cool/$TARGET.git" "HEAD:refs/heads/$GITHUB_REF_NAME" --follow-tags
+          echo "已同步 $GITHUB_REF_NAME 到 $TARGET" >> "$GITHUB_STEP_SUMMARY"
