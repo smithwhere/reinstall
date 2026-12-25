@@ -1,9 +1,9 @@
-#!/usr/bin/env bash
+#!/bin/ash
 # shellcheck shell=dash
 # shellcheck disable=SC3001,SC3010
 # alpine 使用 busybox ash
 
-set -eE
+set -e
 
 # 本脚本在首次进入新系统后运行
 # 将 trans 阶段生成的网络配置中的网卡名(eth0) 改为正确的网卡名，也适用于以下情况
@@ -221,24 +221,26 @@ fix_ifupdown() {
     if [ -f "$file" ]; then
         while IFS= read -r line; do
             del_this_line=false
-            if [[ "$line" = "# mac "* ]]; then
+            case "$line" in
+            '# mac '*)
                 ethx=
                 if mac=$(echo "$line" | awk '{print $NF}'); then
                     ethx=$(get_ethx_by_mac "$mac") || true
                 fi
                 del_this_line=true
-            elif [[ "$line" = "iface e"* ]] ||
-                [[ "$line" = "auto e"* ]] ||
-                [[ "$line" = "allow-hotplug e"* ]]; then
+                ;;
+            'iface e'*|'auto e'*|'allow-hotplug e'*)
                 if [ -n "$ethx" ]; then
                     line=$(echo "$line" | awk "{\$2=\"$ethx\"; print \$0}")
                 fi
-            elif [[ "$line" = *" dev e"* ]]; then
+                ;;
+            *' dev e'*)
                 if [ -n "$ethx" ]; then
                     # awk 会去除前面的空格
                     line=$(echo "$line" | sed -E "s/[^ ]*$/$ethx/")
                 fi
-            fi
+                ;;
+            esac
             if ! $del_this_line; then
                 echo "$line" >>"$tmp_file"
             fi
@@ -273,7 +275,9 @@ fix_netplan() {
             # systemd generator 阶段比本脚本和 systemd-networkd 更早运行
 
             # 倒序
-        done < <(grep -Ev "^[[:space:]]+set-name:" "$file" | tac)
+        done <<EOF
+$(grep -Ev "^[[:space:]]+set-name:" "$file" | tac)
+EOF
 
         # 再倒序回来
         tac "$tmp_file" >"$file"

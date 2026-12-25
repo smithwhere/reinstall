@@ -6,7 +6,7 @@
 # [[ a = '*a' ]] && echo 1
 
 # 出错后停止运行，将进入到登录界面，防止失联
-set -eE
+set -e
 
 # 用于判断 reinstall.sh 和 trans.sh 是否兼容
 # shellcheck disable=SC2034
@@ -80,7 +80,10 @@ trap_err() {
 }
 
 is_run_from_locald() {
-    [[ "$0" = "/etc/local.d/*" ]]
+    case "$0" in
+    /etc/local.d/*) return 0 ;;
+    *) return 1 ;;
+    esac
 }
 
 # reinstall.sh 有相同方法 add_community_repo_for_alpine
@@ -235,15 +238,21 @@ retry() {
 }
 
 get_url_type() {
-    if [[ "$1" = magnet:* ]]; then
+    case "$1" in
+    magnet:*)
         echo bt
-    else
+        ;;
+    *)
         echo http
-    fi
+        ;;
+    esac
 }
 
 is_magnet_link() {
-    [[ "$1" = magnet:* ]]
+    case "$1" in
+    magnet:*) return 0 ;;
+    *) return 1 ;;
+    esac
 }
 
 create_alpine_rootfs() {
@@ -574,7 +583,9 @@ extract_env_from_cmdline() {
                 value=$(echo $line | cut -d= -f2-)
                 eval "$key='$value'"
             fi
-        done < <(xargs -n1 </proc/cmdline | grep "^${prefix}_" | sed "s/^${prefix}_//")
+        done <<EOF
+$(xargs -n1 </proc/cmdline | grep "^${prefix}_" | sed "s/^${prefix}_//")
+EOF
     done
 
     # 如果空白则设置默认值
@@ -1095,13 +1106,16 @@ del_invalid_efi_entry() {
     efibootmgr --quiet --remove-dups
 
     while read -r line; do
+        [ -n "$line" ] || continue
         part_uuid=$(echo "$line" | awk -F ',' '{print $3}')
         efi_index=$(echo "$line" | grep_efi_index)
         if ! lsblk -o PARTUUID | grep -q "$part_uuid"; then
             echo "Delete invalid EFI Entry: $line"
             efibootmgr --quiet --bootnum "$efi_index" --delete-bootnum
         fi
-    done < <(efibootmgr | grep 'HD(.*,GPT,')
+    done <<EOF
+$(efibootmgr | grep 'HD(.*,GPT,')
+EOF
 }
 
 # reinstall.sh 有同名方法
@@ -1591,7 +1605,9 @@ EOF
         if is_staticv4; then
             get_netconf_to ipv4_addr
             get_netconf_to ipv4_gateway
-            IFS=/ read -r address prefix < <(echo "$ipv4_addr")
+            IFS=/ read -r address prefix <<EOF
+$(echo "$ipv4_addr")
+EOF
             cat <<EOF >>$conf_file
   interfaces.$ethx.ipv4.addresses = [
     {
@@ -1610,7 +1626,9 @@ EOF
         if is_staticv6; then
             get_netconf_to ipv6_addr
             get_netconf_to ipv6_gateway
-            IFS=/ read -r address prefix < <(echo "$ipv6_addr")
+            IFS=/ read -r address prefix <<EOF
+$(echo "$ipv6_addr")
+EOF
             cat <<EOF >>$conf_file
   interfaces.$ethx.ipv6.addresses = [
     {
@@ -3053,7 +3071,10 @@ is_xda_gt_2t() {
 }
 
 is_ends_with_digit() {
-    [[ "$1" =~ [0-9]$ ]]
+    case "$1" in
+    *[0-9]) return 0 ;;
+    *) return 1 ;;
+    esac
 }
 
 xda() {
@@ -3568,7 +3589,9 @@ download_cloud_init_config() {
     # 修改密码
     # 不能用 sed 替换，因为含有特殊字符
     content=$(cat $ci_file)
-    echo "${content//@PASSWORD@/$(get_password_linux_sha512)}" >$ci_file
+    password_hash=$(get_password_linux_sha512)
+    printf '%s\n' "$content" |
+        sed "s|@PASSWORD@|$(printf '%s' "$password_hash" | sed 's/[\\&|]/\\\\&/g')|g" >$ci_file
 
     # 修改 ssh 端口
     if is_need_change_ssh_port; then
@@ -3888,9 +3911,10 @@ chroot_systemctl_disable() {
 
     for unit in "$@"; do
         # 如果传进来的是x(没有.) 则改成 x.service
-        if ! [[ "$unit" = "*.*" ]]; then
-            unit=$i.service
-        fi
+        case "$unit" in
+        *.*) ;;
+        *) unit=$unit.service ;;
+        esac
 
         # debian 10 返回值始终是 0
         if ! chroot $os_dir systemctl list-unit-files "$unit" 2>&1 | grep -Eq '^0 unit'; then
@@ -4150,7 +4174,7 @@ EOF
         chroot $os_dir apt-mark auto $pkgs
 
         # 安装合适的内核
-        kernel_package=${kernel/-cloud/}
+        kernel_package=$(printf '%s' "$kernel" | sed 's/-cloud//')
 
         # Refresh indexes and upgrade the standard meta-package even if installed.
         chroot_update_kernel "$os_dir" "$kernel_package"
@@ -4597,8 +4621,9 @@ set_ssh_keys_and_del_password() {
         (
             # 如果日后添加 bsd 无法 chroot 时可以这样
             umask 077
-            read -r owner group < \
-                <(awk -F: -v user="$username" '$1==user {print $3,$4}' "$os_dir/etc/passwd")
+            read -r owner group <<EOF
+$(awk -F: -v user="$username" '$1==user {print $3,$4}' "$os_dir/etc/passwd")
+EOF
             install -D \
                 -m 600 \
                 -o "$owner" \
@@ -5163,8 +5188,11 @@ chroot_apt_remove() {
         fi
     done
 
-    # 删除 resolvconf 时会弹出建议重启，因此添加 noninteractive
-    DEBIAN_FRONTEND=noninteractive chroot $os_dir apt-get remove --purge --allow-remove-essential -y $pkgs
+    # 删除 resolvconf 时会弹出建议重启，因此添加 noninteractive。
+    # apt-get remove without package names exits with an error on Debian.
+    if [ -n "$pkgs" ]; then
+        DEBIAN_FRONTEND=noninteractive chroot $os_dir apt-get remove --purge --allow-remove-essential -y $pkgs
+    fi
 }
 
 chroot_apt_autoremove() {
@@ -5189,8 +5217,14 @@ chroot_apt_autoremove() {
     }
 
     change_confs change
-    DEBIAN_FRONTEND=noninteractive chroot $os_dir apt-get autoremove --purge -y
+    local ret
+    if DEBIAN_FRONTEND=noninteractive chroot $os_dir apt-get autoremove --purge -y; then
+        ret=0
+    else
+        ret=$?
+    fi
     change_confs restore
+    return "$ret"
 }
 
 del_default_user() {
@@ -5202,7 +5236,9 @@ del_default_user() {
             echo "Deleting user $user"
             chroot "$os_dir" userdel -rf "$user"
         fi
-    done < <(grep -v nologin$ "$os_dir/etc/passwd" | cut -d: -f1 | grep -v root)
+    done <<EOF
+$(grep -v nologin$ "$os_dir/etc/passwd" | cut -d: -f1 | grep -v root)
+EOF
 }
 
 is_el7_family() {
@@ -5960,12 +5996,14 @@ EOF
     # ubuntu            PARTUUID      LABEL=UEFI
     # 其他el/ol         UUID           UUID
 
-    IFS=, read -r os_part_uuid os_part_label os_part_fstype \
-        < <(lsblk /dev/$os_part -rno UUID,LABEL,FSTYPE | tr ' ' ,)
+    IFS=, read -r os_part_uuid os_part_label os_part_fstype <<EOF
+$(lsblk /dev/$os_part -rno UUID,LABEL,FSTYPE | tr ' ' ,)
+EOF
 
     if [ -n "$efi_part" ]; then
-        IFS=, read -r efi_part_uuid efi_part_label \
-            < <(lsblk /dev/$efi_part -rno UUID,LABEL | tr ' ' ,)
+        IFS=, read -r efi_part_uuid efi_part_label <<EOF
+$(lsblk /dev/$efi_part -rno UUID,LABEL | tr ' ' ,)
+EOF
     fi
 
     mkdir -p /nbd /nbd-boot /nbd-efi
@@ -6266,8 +6304,9 @@ resize_after_install_cloud_image() {
     disk_end=$((disk_size - 1))
 
     # 不能漏掉最后的 _ ，否则第6部分都划到给 last_part_fs
-    IFS=: read -r last_part_num _ last_part_end _ last_part_fs _ \
-        < <(parted -msf /dev/$xda 'unit b print' | tail -1)
+    IFS=: read -r last_part_num _ last_part_end _ last_part_fs _ <<EOF
+$(parted -msf /dev/$xda 'unit b print' | tail -1)
+EOF
     last_part_end=$(echo $last_part_end | sed 's/B//')
 
     if [ $((disk_end - last_part_end)) -ge 0 ]; then
@@ -6715,13 +6754,17 @@ install_windows() {
     )
 
     is_swm=false
-    if [[ $(echo "$source_install_wim" | to_lower) = '*.swm' ]]; then
+    case "$(echo "$source_install_wim" | to_lower)" in
+    *.swm)
         is_swm=true
         swm_ref=$(
-            IFS=. read -r name ext < <(basename "$source_install_wim")
+            IFS=. read -r name ext <<EOF
+$(basename "$source_install_wim")
+EOF
             echo "$name*.$ext"
         )
-    fi
+        ;;
+    esac
 
     # 防止用了不兼容架构的 iso
     boot_index=$(get_wim_prop "/iso/$sources_boot_wim" 'Boot Index')
@@ -6770,7 +6813,9 @@ install_windows() {
             echo "Choose a correct image name by one of follow command in ssh to continue:"
             while read -r line; do
                 echo "  echo '$line' >$file"
-            done < <(echo "$all_image_names")
+            done <<EOF
+$(echo "$all_image_names")
+EOF
 
             # sleep 直到有输入
             true >$file
@@ -6886,8 +6931,9 @@ install_windows() {
         apk add pev
         local maj min build rev
         winload=$(find_file_ignore_case "/wim/Windows/System32/winload.$(is_efi && echo efi || echo exe)")
-        IFS=. read -r maj min build rev \
-            < <(peres -v "$winload" | grep 'Product Version:' | awk '{print $NF}')
+        IFS=. read -r maj min build rev <<EOF
+$(peres -v "$winload" | grep 'Product Version:' | awk '{print $NF}')
+EOF
         apk del pev
 
         # vista/2008
@@ -7246,7 +7292,7 @@ install_windows() {
         convert_backslashes() {
             for file in "$1"/*\\*; do
                 if [ -f "$file" ]; then
-                    target="${file//\\//}"
+                    target=$(printf '%s' "$file" | sed 's|\\|/|g')
                     mkdir -p "${target%/*}"
                     mv -v "$file" "$target"
                 fi
@@ -7338,7 +7384,9 @@ EOF
                         break
                     fi
                 fi
-            done < <(echo "$min_support_map" | tac) # 倒序
+            done <<EOF
+$(echo "$min_support_map" | tac)
+EOF
         done
 
         apk del unzip ripgrep
@@ -7633,11 +7681,14 @@ EOF
         esac
 
         # 如果 dir 包含数字，则是从具体版本号文件夹下载，文件不会更新，可以使用国内镜像
-        if [[ "$dir" =~ [0-9] ]]; then
+        case "$dir" in
+        *[0-9]*)
             local can_use_cn_mirror=true
-        else
+            ;;
+        *)
             local can_use_cn_mirror=false
-        fi
+            ;;
+        esac
 
         # vista|w7|2k8|2k8R2|arm64 要从 iso 获取驱动
         if [ "$nt_ver" = 6.0 ] || [ "$nt_ver" = 6.1 ] || [ "$arch_wim" = arm64 ]; then
@@ -8148,11 +8199,14 @@ EOF
 
         # 这里需要在 while 里面变更 $copyed_infs，因此不能用 find | while
         while read -r inf; do
+            [ -n "$inf" ] || continue
             if ! is_list_has "$copyed_infs" "$inf"; then
                 parse_inf_and_cp_driever "$inf" "$dst" "$arch" false
                 copyed_infs=$(list_add "$copyed_infs" "$inf")
             fi
-        done < <(find $src -type f -iname "*.inf" "$@")
+        done <<EOF
+$(find $src -type f -iname "*.inf" "$@")
+EOF
     }
 
     # 添加驱动
@@ -8380,7 +8434,9 @@ sync_time() {
 }
 
 is_ubuntu_lts() {
-    IFS=. read -r major minor < <(echo "$releasever")
+    IFS=. read -r major minor <<EOF
+$(echo "$releasever")
+EOF
     [ $((major % 2)) = 0 ] && [ $minor = 04 ]
 }
 
@@ -8411,13 +8467,16 @@ install_redhat_ubuntu() {
     # 重新整理 extra，因为grub会处理掉引号，要重新添加引号
     extra_cmdline=''
     for var in $(grep -o '\bextra_[^ ]*' /proc/cmdline | xargs); do
-        if [[ "$var" = "extra_main_disk=*" ]]; then
+        case "$var" in
+        extra_main_disk=*)
             # 重新记录主硬盘
             refind_main_disk
             extra_cmdline="$extra_cmdline extra_main_disk=$main_disk"
-        else
+            ;;
+        *)
             extra_cmdline="$extra_cmdline $(echo $var | sed -E "s/(extra_[^=]*)=(.*)/\1='\2'/")"
-        fi
+            ;;
+        esac
     done
 
     # 安装红帽系时，只有最后一个有安装界面显示
@@ -8650,7 +8709,12 @@ start_install_logging() {
 if ! [ "$(readlink -f "$0")" = /trans.sh ]; then
     cp -f "$0" /trans.sh
 fi
-trap 'trap_err $LINENO $?' ERR
+# Keep detailed Bash diagnostics where Bash is available. Alpine ash has no ERR
+# trap, so its compatible path relies on `set -e` to stop after failures.
+if [ -n "${BASH_VERSION:-}" ]; then
+    set -E
+    trap 'trap_err $LINENO $?' ERR
+fi
 
 # 删除本脚本，不然会被复制到新系统
 rm -f /etc/local.d/trans.start

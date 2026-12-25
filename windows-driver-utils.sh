@@ -23,12 +23,12 @@ convert_file_to_utf8() {
     # UTF-16LE without BOM 要处理吗？ windows 支持这种编码的 inf?
 
     # UTF-16LE with BOM
-    if [ "$(head -c2 "$1")" = $'\xFF\xFE' ]; then
+    if [ "$(head -c2 "$1" | od -An -tx1 | tr -d ' \n')" = fffe ]; then
         # -f UTF-16LE -t UTF-8 会添加 UTF-8 BOM
         iconv -f UTF-16 -t UTF-8 "$1"
 
     # UTF-8 with BOM
-    elif [ "$(head -c3 "$1")" = $'\xEF\xBB\xBF' ]; then
+    elif [ "$(head -c3 "$1" | od -An -tx1 | tr -d ' \n')" = efbbbf ]; then
         # busybox sed 不支持
         # sed '1s/^\xEF\xBB\xBF//' "$1"
         tail -c +4 "$1"
@@ -151,10 +151,12 @@ list_files_from_inf() {
     has_manufacturer=false
     # 未添加 IFS= 时，read 会删除行首行尾的空白字符
     while read -r line; do
-        if [[ "$line" = "["* ]]; then
+        case "$line" in
+        \[*)
             is_match_section manufacturer && has_manufacturer=true && in_section=true || in_section=false
             continue
-        fi
+            ;;
+        esac
 
         if $in_section; then
             if is_match_manufacturer_arch; then
@@ -162,7 +164,9 @@ list_files_from_inf() {
                 break
             fi
         fi
-    done < <(echo "$inf_txts")
+    done <<EOF
+$inf_txts
+EOF
 
     if $has_manufacturer && ! $arch_matched; then
         return 10
@@ -179,15 +183,19 @@ list_files_from_inf() {
     in_section=false
     # 未添加 IFS= 时，read 会删除行首行尾的空白字符
     while read -r line; do
-        if [[ "$line" = "["* ]]; then
+        case "$line" in
+        \[*)
             is_match_section version && in_section=true || in_section=false
             continue
-        fi
+            ;;
+        esac
 
         if $in_section && is_match_catalogfile; then
             echo "$line" | awk -F= '{print $2}' | simply_inf_word
         fi
-    done < <(echo "$inf_txts")
+    done <<EOF
+$inf_txts
+EOF
 
     # 3. 获取 SourceDisksNames
     # 例子
@@ -197,10 +205,12 @@ list_files_from_inf() {
     in_section=false
     # 未添加 IFS= 时，read 会删除行首行尾的空白字符
     while read -r line; do
-        if [[ "$line" = "["* ]]; then
+        case "$line" in
+        \[*)
             is_match_section sourcedisksnames && in_section=true || in_section=false
             continue
-        fi
+            ;;
+        esac
         # 注意可能有空格和引号
 
         if $in_section; then
@@ -209,11 +219,14 @@ list_files_from_inf() {
             dir=$(echo "$line" | awk -F, '{print $4}' | simply_inf_word)
             # 每行一条记录
             if [ -n "$SourceDisksNames" ]; then
-                SourceDisksNames=$SourceDisksNames$'\n'
+                SourceDisksNames="$SourceDisksNames
+"
             fi
             SourceDisksNames="$SourceDisksNames$num:$dir"
         fi
-    done < <(echo "$inf_txts")
+    done <<EOF
+$inf_txts
+EOF
 
     # 4. 打印 SourceDisksFiles 的绝对路径
     # 例子
@@ -222,10 +235,12 @@ list_files_from_inf() {
     in_section=false
     # 未添加 IFS= 时，read 会删除行首行尾的空白字符
     while read -r line; do
-        if [[ "$line" = "["* ]]; then
+        case "$line" in
+        \[*)
             is_match_section sourcedisksfiles && in_section=true || in_section=false
             continue
-        fi
+            ;;
+        esac
 
         if $in_section; then
             file=$(echo "$line" | awk -F= '{print $1}' | simply_inf_word)
@@ -233,18 +248,29 @@ list_files_from_inf() {
             sub_dir=$(echo "$line" | awk -F, '{print $2}' | simply_inf_word)
             # 可能有多个
             while IFS= read -r parent_dir; do
+                [ -n "$parent_dir" ] || continue
                 echo "$parent_dir/$sub_dir/$file" | simply_inf_word
-            done < <(echo "$SourceDisksNames" | awk -F: "\$1==\"$num\" {print \$2}")
+            done <<EOF
+$(echo "$SourceDisksNames" | awk -F: "\$1==\"$num\" {print \$2}")
+EOF
         fi
-    done < <(echo "$inf_txts")
+    done <<EOF
+$inf_txts
+EOF
 }
 
 is_x_starts_with_y() {
-    [[ "$1" =~ ^"$2" ]]
+    case "$1" in
+    "$2"*) return 0 ;;
+    *) return 1 ;;
+    esac
 }
 
 is_x_ends_with_y() {
-    [[ "$1" =~ "$2"$ ]]
+    case "$1" in
+    *"$2") return 0 ;;
+    *) return 1 ;;
+    esac
 }
 
 is_absolute_path() {
@@ -357,10 +383,13 @@ parse_inf_and_cp_driever() {
         (
             cd "$inf_old_dir" || error_and_exit "Can't cd $inf_old_dir"
             while read -r file; do
+                [ -n "$file" ] || continue
                 if file=$(find_file_ignore_case "$file"); then
                     cp -v --parents "$file" "$inf_new_dir"
                 fi
-            done < <(echo "$driver_files")
+            done <<EOF
+$driver_files
+EOF
         )
     else
         if [ $? -eq 10 ]; then

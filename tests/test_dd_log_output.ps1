@@ -3,18 +3,23 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $trans = Get-Content -Raw -LiteralPath (Join-Path $root 'trans.sh')
 
-$loggingBranches = [regex]::Match($trans, '(?s)case 1 in\s*1\)\s*if \[ "\$distro" = "dd" \]; then(?<dd>.*?)else(?<other>.*?)fi')
-if (-not $loggingBranches.Success) {
-    throw 'DD-specific terminal logging branch is missing.'
+$loggingFunction = [regex]::Match($trans, '(?s)start_install_logging\(\) \{(?<body>.*?)\n\}')
+if (-not $loggingFunction.Success) {
+    throw 'Unified installer logging function is missing.'
 }
-if ($loggingBranches.Groups['dd'].Value -match '/reinstall\.log') {
-    throw 'DD output is still written to /reinstall.log.'
+$loggingBody = $loggingFunction.Groups['body'].Value
+foreach ($pattern in @(
+    ': >/reinstall\.log',
+    'for console in \$\(get_ttys /dev/',
+    'tail -n \+1 -f /reinstall\.log',
+    'exec >>/reinstall\.log 2>&1'
+)) {
+    if ($loggingBody -notmatch $pattern) {
+        throw "VNC-independent logging is missing expected pattern: $pattern"
+    }
 }
-if ($loggingBranches.Groups['dd'].Value -notmatch 'tee \$\(get_ttys /dev/\)') {
-    throw 'DD output is no longer mirrored to SSH/TTY.'
-}
-if ($loggingBranches.Groups['other'].Value -notmatch 'tee \$\(get_ttys /dev/\) /reinstall\.log') {
-    throw 'Non-DD install modes must retain their /reinstall.log file.'
+if ($loggingBody -match 'tee|exec > >\(') {
+    throw 'Installer logging still depends on a tee or process-substitution writer.'
 }
 
 if ($trans -notmatch '(?s)trans\(\) \{.*?if \[ "\$distro" != "dd" \]; then\s*mod_motd\s*fi') {
@@ -25,4 +30,4 @@ if ($trans -notmatch 'if \[ "\$distro" != "alpine" \] && \[ "\$distro" != "dd" \
     throw 'The DD installer must not start the web log viewer when file logging is disabled.'
 }
 
-Write-Output 'PASS: DD keeps live terminal output while disabling /reinstall.log and its viewers.'
+Write-Output 'PASS: DD keeps its guards while installer logging is isolated from VNC/TTY failures.'

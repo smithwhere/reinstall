@@ -10,8 +10,14 @@ jobs:
       - name: Check Linux file bytes and shell syntax
         run: |
           python3 tests/test_linux_line_endings.py
+          sudo apt-get update
+          sudo apt-get install -y busybox-static
           bash -n reinstall.sh
           bash -n trans.sh
+          busybox ash -n trans.sh
+          busybox ash -n initrd-network.sh
+          busybox ash -n fix-eth-name.sh
+          busybox ash -n windows-driver-utils.sh
           sh -n update-kernel.sh
           bash -n tests/test_kernel_updates.sh
           bash -n tests/test_bios_console.sh
@@ -33,3 +39,5 @@ jobs:
         run: bash tests/test_debian_installer_kernel.sh
       - name: Check installer VNC reliability
         run: bash tests/test_installer_vnc.sh
+      - name: Check stability regressions
+        run: bash tests/test_stability_regressions.sh

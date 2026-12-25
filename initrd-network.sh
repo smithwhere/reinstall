@@ -276,8 +276,9 @@ test_internet() {
 flush_ipv4_config() {
     ip -4 addr flush scope global dev "$ethx"
     ip -4 route flush dev "$ethx"
-    # DHCP 获取的 IP 不是重装前的 IP 时，一并删除 DHCP 获取的 DNS，以防 DNS 无效
-    sed -i "/\./d" /etc/resolv.conf
+    # DHCP 获取的 IPv4 不是重装前的 IP 时，一并删除 DHCP 获取的 IPv4 DNS。
+    # 保留 search/options 以及 IPv6 nameserver 配置。
+    sed -i -E '/^[[:space:]]*nameserver[[:space:]]+[0-9]+(\.[0-9]+){3}([[:space:]]|$)/d' /etc/resolv.conf
 }
 
 should_disable_dhcpv4=false
@@ -293,8 +294,9 @@ flush_ipv6_config() {
     fi
     ip -6 addr flush scope global dev "$ethx"
     ip -6 route flush dev "$ethx"
-    # DHCP 获取的 IP 不是重装前的 IP 时，一并删除 DHCP 获取的 DNS，以防 DNS 无效
-    sed -i "/:/d" /etc/resolv.conf
+    # DHCP 获取的 IPv6 不是重装前的 IPv6 时，一并删除 DHCP 获取的 IPv6 DNS。
+    # 保留 search/options 以及 IPv4 nameserver 配置。
+    sed -i -E '/^[[:space:]]*nameserver[[:space:]]+[^[:space:]]*:[^[:space:]]*([[:space:]]|$)/d' /etc/resolv.conf
 }
 
 for i in $(seq 20); do
@@ -479,19 +481,14 @@ fi
 
 # 假设 ipv4 ipv6 在不同网卡，ipv4 能上网但 ipv6 不能上网，这时也要删除 ipv6
 # 不能用 ipv4_has_internet && ! ipv6_has_internet 判断，因为它判断的是同一个网卡
-if ! $ipv4_has_internet; then
-    if $dhcpv4; then
-        should_disable_dhcpv4=true
-    fi
+if ! $ipv4_has_internet && $dhcpv4; then
+    should_disable_dhcpv4=true
     flush_ipv4_config
 fi
-if ! $ipv6_has_internet; then
+if ! $ipv6_has_internet && $dhcpv6_or_slaac; then
     # 防止删除 IPv6 后再次通过 SLAAC 获得
-    # 不用判断 || $ra_has_gateway ，因为没有 IPv6 地址但有 IPv6 网关时，不会出现下载问题
-    if $dhcpv6_or_slaac; then
-        should_disable_accept_ra=true
-        should_disable_autoconf=true
-    fi
+    should_disable_accept_ra=true
+    should_disable_autoconf=true
     flush_ipv6_config
 fi
 
