@@ -27,6 +27,12 @@ for path in paths:
     if not data.endswith(b"\n"):
         errors.append(f"{path}: missing the final LF")
 
+# cmd.exe can split long LF-only batch files in the middle of commands.
+if len(sys.argv) == 1:
+    batch = (root / "reinstall.bat").read_bytes()
+    if b"\n" in batch.replace(b"\r\n", b"") or not batch.endswith(b"\r\n"):
+        errors.append("reinstall.bat: Windows bootstrap requires CRLF")
+
 if errors:
     sys.exit("FAIL: " + "\n".join(errors))
 print(f"PASS: {len(paths)} Linux installer files use LF without a BOM.")
