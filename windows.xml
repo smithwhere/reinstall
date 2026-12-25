@@ -105,6 +105,12 @@
                     <!-- <Path>DISM /Online /Set-ReservedStorageState /State:Disabled</Path> -->
                     <!-- <Path>powershell "Set-WindowsReservedStorageState -State Disabled; exit"</Path> -->
                 </RunSynchronousCommand>
+                <!-- 首次登录前设置默认用户的菜单方向，避免写入 SYSTEM 的 HKCU。
+                     仅在加载成功后修改配置，写入失败时也要卸载。 -->
+                <RunSynchronousCommand wcm:action="add">
+                    <Order>7</Order>
+                    <Path>cmd /c reg load HKU\ReinstallDefault "%SystemDrive%\Users\Default\NTUSER.DAT" &amp;&amp; (reg add "HKU\ReinstallDefault\Software\Microsoft\Windows NT\CurrentVersion\Windows" /v MenuDropAlignment /t REG_SZ /d 0 /f &amp; reg unload HKU\ReinstallDefault) || exit /b 0</Path>
+                </RunSynchronousCommand>
                 <!-- win7 在此阶段找不到网卡 -->
                 <!-- <RunSynchronousCommand wcm:action="add">
                     <Order>5</Order>
