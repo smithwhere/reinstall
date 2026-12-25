@@ -247,12 +247,13 @@ EOF
             num=$(echo "$line" | awk -F'=|,' '{print $2}' | simply_inf_word)
             sub_dir=$(echo "$line" | awk -F, '{print $2}' | simply_inf_word)
             # 可能有多个
-            while IFS= read -r parent_dir; do
-                [ -n "$parent_dir" ] || continue
-                echo "$parent_dir/$sub_dir/$file" | simply_inf_word
-            done <<EOF
-$(echo "$SourceDisksNames" | awk -F: "\$1==\"$num\" {print \$2}")
+            if parent_dirs=$(echo "$SourceDisksNames" | awk -F: -v num="$num" '$1 == num { print $2; found = 1 } END { exit !found }'); then
+                while IFS= read -r parent_dir; do
+                    echo "$parent_dir/$sub_dir/$file" | simply_inf_word
+                done <<EOF
+$parent_dirs
 EOF
+            fi
         fi
     done <<EOF
 $inf_txts

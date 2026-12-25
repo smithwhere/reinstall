@@ -112,6 +112,30 @@ grep -Fq 'VersionedKernelPackages' "$target/etc/apt/apt.conf.d/01autoremove" ||
     fail 'APT autoremove config remained modified after failure'
 pass 'APT autoremove restores its config after failure'
 
+# INF files commonly use an empty SourceDisksNames directory. The resulting
+# driver path must still resolve to the INF directory, such as vioscsi.sys.
+cat >"$scratch/vioscsi.inf" <<'EOF'
+[Version]
+Signature="$Windows NT$"
+[SourceDisksNames]
+1 = "VirtIO",,, ""
+[SourceDisksFiles]
+vioscsi.sys = 1,,
+EOF
+driver_files=$(
+    to_lower() { tr '[:upper:]' '[:lower:]'; }
+    del_cr() { sed 's/\r$//'; }
+    trim() { sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//'; }
+    del_empty_lines() { sed '/^[[:space:]]*$/d'; }
+    warn() { :; }
+    info() { :; }
+    error_and_exit() { return 1; }
+    . "$root/windows-driver-utils.sh"
+    list_files_from_inf "$scratch/vioscsi.inf" amd64 false
+)
+grep -Fxq 'vioscsi.sys' <<<"$driver_files" || fail 'INF parsing dropped a driver whose SourceDisksNames directory is empty'
+pass 'INF driver paths preserve empty SourceDisksNames directories'
+
 # Static network configuration must not be flushed merely because a probe
 # fails, and resolv.conf cleanup must target nameserver entries only.
 network_code=$(cat "$root/initrd-network.sh")
