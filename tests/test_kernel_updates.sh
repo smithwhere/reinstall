@@ -138,7 +138,7 @@ chroot() {
     local target=$1
     shift
     case "$1" in
-    sh) shift; local script=$1; shift; bash "$target$script" "$@" ;;
+    sh) shift; if [ "$1" = -n ]; then bash -n "$target$2"; return; fi; local script=$1; shift; bash "$target$script" "$@" ;;
     dpkg) [ -f "$state/installed" ] ;;
     apt-mark) shift; apt-mark "$@" ;;
     *) return 81 ;;
@@ -172,11 +172,15 @@ echo 'PASS: Debian and Ubuntu cloud call sites upgrade existing kernels.'
 # Run the real preseed/late-command fragments with /target redirected to a
 # disposable fixture. The target runner executes the shared updater unchanged.
 debconf-get() { echo linux-image-cloud-amd64; }
-wget() { [ "$1" = "$confhome/update-kernel.sh" ] && cp "$root/update-kernel.sh" "$3"; }
+wget() {
+    case "$*" in
+        *api.github.com/repos/smithwhere/reinstall/contents/update-kernel.sh*) cp "$root/update-kernel.sh" "${!#}" ;;
+        *) return 8 ;;
+    esac
+}
 in-target() { chroot "$state/target" "$@"; }
 curtin() { shift 3; chroot "$state/target" "$@"; }
-curl() { [ "$2" = "$confhome/update-kernel.sh" ] && cp "$root/update-kernel.sh" "$4"; }
-export -f debconf-get wget in-target curtin curl
+export -f debconf-get wget in-target curtin
 
 for installer in debian ubuntu; do
     reset_state
@@ -188,11 +192,12 @@ for installer in debian ubuntu; do
         expected_package=linux-image-amd64
     else
         awk '/^      # Update the selected kernel/ { active=1; next } active && /^$/ { exit } active { print }' "$root/deprecated/ubuntu.yaml" >"$state/fragment"
+        sed -i "s|@@update-kernel.sh@@|$(base64 <"$root/update-kernel.sh" | tr -d '\r\n')|" "$state/fragment"
         export kernel=virtual-hwe-24.04
         expected_package=linux-generic-hwe-24.04
     fi
     [ -s "$state/fragment" ] || fail "No $installer installer kernel update found."
-    sed "s|/target|$state/target|g" "$state/fragment" >"$state/caller.sh"
+    sed "s|/target|$state/target|g; s| /update-kernel.sh| $state/no-bundle.sh|g" "$state/fragment" >"$state/caller.sh"
     bash "$state/caller.sh" >"$state/output" 2>&1 || fail "$installer installer failed to update."
     [ "$(cat "$state/installed")" = 6.12.113-1 ] || fail "$installer installer kept the old kernel."
     [ "$(cat "$state/package")" = "$expected_package" ] || fail "$installer installer changed flavour."

@@ -10,7 +10,7 @@ set -eE
 
 # 用于判断 reinstall.sh 和 trans.sh 是否兼容
 # shellcheck disable=SC2034
-SCRIPT_VERSION=4BACD833-A585-23BA-6CBB-9AA4E08E0004
+SCRIPT_VERSION=4BACD833-A585-23BA-6CBB-9AA4E08E0005
 
 TRUE=0
 FALSE=1
@@ -130,6 +130,47 @@ killall() {
 # 在没有设置 set +o pipefail 的情况下，限制下载大小：
 # retry 5 command wget | head -c 1048576 会触发 retry，下载 5 次
 # command wget "$@" --tries=5 | head -c 1048576 不会触发 wget 自带的 retry，只下载 1 次
+# Only repository assets use this cache. ISO and driver URLs keep their own transport.
+repo_valid() {
+    [ -s "$2" ] || return 1
+    case "$1" in
+        *.bat) grep -Eiq '^(@echo off|rem )' "$2" ;;
+        *.sh) grep -q '^#!' "$2" && ash -n "$2" ;;
+        windows-frpc.xml) tr -d '\000' <"$2" | grep -q '<Task' ;;
+        *.xml) grep -qE '<(unattend|Task)' "$2" ;;
+        *.service) grep -q '^\[Service\]' "$2" ;;
+        logviewer.html) grep -qi '<html' "$2" && ! grep -qi 'Backend.max_conn' "$2" ;;
+        *) ! grep -Eiq '^[[:space:]]*(<!DOCTYPE html|<html|<\?xml|\{[[:space:]]*"message")' "$2" ;;
+    esac
+}
+
+repo_asset() (
+    local file=$1 dest=$2 cache=${repo_cache:-/configs/repo} slug ref path
+    path=$cache/$file
+    if [ "$file" != trans.sh ] && repo_valid "$file" "$path"; then
+        cat "$path" >"$dest"
+        exit $?
+    fi
+    local part
+    part=$(mktemp) || exit 1
+    trap 'rm -f "$part"' EXIT
+    if ! wget "$confhome/$file" -O "$part" || ! repo_valid "$file" "$part"; then
+        case "$confhome" in
+            https://raw.githubusercontent.com/*/*/*)
+                slug=${confhome#https://raw.githubusercontent.com/}
+                ref=${slug##*/}
+                slug=${slug%/*}
+                wget --header='Accept: application/vnd.github.raw+json' \
+                    "https://api.github.com/repos/$slug/contents/$file?ref=$ref" -O "$part" ||
+                    exit 1
+                repo_valid "$file" "$part" || exit 1
+                ;;
+            *) exit 1 ;;
+        esac
+    fi
+    cat "$part" >"$dest"
+)
+
 wget() {
     show_url_in_args "$@" >&2
     if command wget 2>&1 | grep -q BusyBox; then
@@ -275,7 +316,7 @@ download_via_browser() {
 
     # 下载文件
     # shellcheck disable=SC2154
-    wget "$confhome/download-via-browser.js" -O "$os_dir/work/download-via-browser.js"
+    repo_asset download-via-browser.js "$os_dir/work/download-via-browser.js"
     retry 5 chroot "$os_dir" node /work/download-via-browser.js "$url" "/work/download_file"
     cp "$os_dir/work/download_file" "$path"
 
@@ -287,6 +328,13 @@ download() {
     local url=$1
     local path=$2
     local can_use_cn_mirror=${3:-false}
+    case "$url" in
+        "$confhome"/*)
+            mkdir -p "$(dirname "$path")" || return 1
+            repo_asset "${url#"$confhome"/}" "$path" || error_and_exit "Missing repository asset: $url"
+            return 0
+            ;;
+    esac
 
     # 有ipv4地址无ipv4网关的情况下，aria2可能会用ipv4下载，而不是ipv6
     # axel 在 lightsail 上会占用大量cpu
@@ -399,8 +447,8 @@ is_allow_ping() {
 setup_nginx() {
     apk add nginx
     # shellcheck disable=SC2154
-    wget $confhome/logviewer.html -O /logviewer.html
-    wget $confhome/logviewer-nginx.conf -O /etc/nginx/http.d/default.conf
+    repo_asset logviewer.html /logviewer.html || return 1
+    repo_asset logviewer-nginx.conf /etc/nginx/http.d/default.conf || return 1
 
     sed -i "s/@WEB_PORT@/$web_port/gi" /etc/nginx/http.d/default.conf
 
@@ -413,9 +461,9 @@ setup_nginx() {
 }
 
 setup_websocketd() {
-    apk add websocketd
-    wget $confhome/logviewer.html -O /tmp/index.html
-    apk add coreutils
+    apk add websocketd || return 1
+    repo_asset logviewer.html /tmp/index.html || return 1
+    apk add coreutils || return 1
 
     killall -q websocketd || true
     # websocketd 遇到 \n 才推送，因此要转换 \r 为 \n
@@ -443,7 +491,7 @@ setup_web_if_enough_ram() {
         # lighttpd 虽然运行占用内存少，但安装占用空间大
         # setup_lighttpd
         # setup_nginx
-        setup_websocketd
+        setup_websocketd || echo "Web log viewer unavailable, continuing" >&2
     fi
 }
 
@@ -456,7 +504,8 @@ setup_lighttpd() {
 get_ttys() {
     prefix=$1
     # shellcheck disable=SC2154
-    wget $confhome/ttys.sh -O- | sh -s $prefix
+    repo_asset ttys.sh /tmp/reinstall-ttys.sh || return 1
+    sh /tmp/reinstall-ttys.sh "$prefix"
 }
 
 find_xda() {
@@ -2321,7 +2370,8 @@ add_fix_eth_name_systemd_service() {
 }
 
 get_frpc_url() {
-    wget "$confhome/get-frpc-url.sh" -O- | sh -s "$@"
+    repo_asset get-frpc-url.sh /tmp/reinstall-frpc.sh || return 1
+    sh /tmp/reinstall-frpc.sh "$@"
 }
 
 add_frpc_systemd_service_if_need() {
@@ -4414,7 +4464,8 @@ modify_os_on_disk() {
                 # find: /mnt/c/swapfile.sys: Permission denied
                 # shellcheck disable=SC1090
                 # find_file_ignore_case 也在这个文件里面
-                . <(wget -O- $confhome/windows-driver-utils.sh)
+                repo_asset windows-driver-utils.sh /tmp/windows-driver-utils.sh || error_and_exit "Missing driver helpers"
+                . /tmp/windows-driver-utils.sh
                 if find_file_ignore_case /os/Windows/System32/ntoskrnl.exe >/dev/null 2>&1; then
                     # 其他地方会用到
                     is_windows() { true; }
@@ -6358,7 +6409,8 @@ EOF
 
     # 脚本还有关闭ipv6隐私id的功能，所以不能省略
     # 合并脚本
-    wget $confhome/windows-set-netconf.bat -O- >>$target
+    repo_asset windows-set-netconf.bat /tmp/windows-set-netconf.bat || error_and_exit "Missing windows-set-netconf.bat"
+    cat /tmp/windows-set-netconf.bat >>"$target"
     unix2dos $target
 }
 
@@ -6369,7 +6421,8 @@ create_win_change_rdp_port_script() {
     info "Create win change rdp port script"
 
     echo "set RdpPort=$rdp_port" >$target
-    wget $confhome/windows-change-rdp-port.bat -O- >>$target
+    repo_asset windows-change-rdp-port.bat /tmp/windows-change-rdp-port.bat || error_and_exit "Missing windows-change-rdp-port.bat"
+    cat /tmp/windows-change-rdp-port.bat >>"$target"
     unix2dos $target
 }
 
@@ -6635,7 +6688,8 @@ install_windows() {
 
     # find_file_ignore_case 也在这个文件里面
     # shellcheck disable=SC1090
-    . <(wget -O- $confhome/windows-driver-utils.sh)
+    repo_asset windows-driver-utils.sh /tmp/windows-driver-utils.sh || error_and_exit "Missing driver helpers"
+    . /tmp/windows-driver-utils.sh
 
     apk add wimlib
 
@@ -8374,6 +8428,9 @@ install_redhat_ubuntu() {
     # 新版grub不区分linux/linuxefi
     # shellcheck disable=SC2154
     if [ "$distro" = "ubuntu" ]; then
+        mkdir -p /os/installer/reinstall-seed
+        cp /configs/repo/deprecated/ubuntu.yaml /os/installer/reinstall-seed/user-data
+        echo 'instance-id: reinstall' >/os/installer/reinstall-seed/meta-data
         download $iso /os/installer/ubuntu.iso
         mkdir -p /iso
         mount -o ro /os/installer/ubuntu.iso /iso
@@ -8411,7 +8468,7 @@ install_redhat_ubuntu() {
             insmod loopback
             search --no-floppy --label --set=root installer
             loopback loop /ubuntu.iso
-            linux (loop)/casper/vmlinuz iso-scan/filename=/ubuntu.iso autoinstall noprompt noeject cloud-config-url=$ks $extra_cmdline extra_kernel=$kernel extra_source_id=$source_id --- $console_cmdline
+            linux (loop)/casper/vmlinuz iso-scan/filename=/ubuntu.iso autoinstall noprompt noeject 'ds=nocloud;s=/isodevice/reinstall-seed/' $extra_cmdline extra_kernel=$kernel extra_source_id=$source_id --- $console_cmdline
             initrd (loop)/casper/initrd
         }
 EOF
@@ -8419,6 +8476,7 @@ EOF
         download $vmlinuz /os/vmlinuz
         download $initrd /os/initrd.img
         download $squashfs /os/installer/install.img
+        cp /configs/repo/deprecated/redhat.cfg /os/installer/reinstall.ks
 
         cat <<EOF >$grub_cfg
         set timeout=5
@@ -8426,7 +8484,7 @@ EOF
             insmod all_video
             insmod search
             search --no-floppy --label --set=root os
-            linux /vmlinuz inst.stage2=hd:LABEL=installer:/install.img inst.ks=$ks $extra_cmdline $console_cmdline
+            linux /vmlinuz inst.stage2=hd:LABEL=installer:/install.img inst.ks=hd:LABEL=installer:/reinstall.ks $extra_cmdline $console_cmdline
             initrd /initrd.img
         }
 EOF
@@ -8607,8 +8665,10 @@ apply_custom_network_config
 if [ "$1" = "update" ]; then
     info 'update script'
     # shellcheck disable=SC2154
-    wget -O /trans.sh "$confhome/trans.sh"
-    chmod +x /trans.sh
+    repo_asset trans.sh /trans.sh.new || error_and_exit "Cannot refresh trans.sh"
+    grep -Fq "SCRIPT_VERSION=$SCRIPT_VERSION" /trans.sh.new || error_and_exit "Incompatible trans.sh"
+    chmod +x /trans.sh.new
+    mv -f /trans.sh.new /trans.sh
     exec /trans.sh
 elif [ "$1" = "alpine" ]; then
     info 'switch to alpine'

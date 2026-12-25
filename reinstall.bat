@@ -6,7 +6,7 @@ set confhome=https://raw.githubusercontent.com/smithwhere/reinstall/main
 set confhome_cn=https://raw.githubusercontent.com/smithwhere/reinstall/main
 rem set confhome_cn=https://www.ghproxy.cc/https://raw.githubusercontent.com/smithwhere/reinstall/main
 
-set pkgs=curl,cpio,p7zip,dos2unix,jq,xz,gzip,zstd,openssl,bind-utils,libiconv,binutils
+set pkgs=ca-certificates,curl,cpio,p7zip,dos2unix,jq,xz,gzip,zstd,openssl,bind-utils,libiconv,binutils
 set cmds=curl,cpio,p7zip,dos2unix,jq,xz,gzip,zstd,openssl,nslookup,iconv,ar
 
 rem 65001 代码页会乱码
@@ -171,8 +171,9 @@ rem 在c盘根目录下执行 cygpath -ua . 会得到 /cygdrive/c，因此末尾
 for /f %%a in ('%SystemDrive%\cygwin\bin\cygpath -ua ./') do set thisdir=%%a
 
 rem 下载 reinstall.sh
-if not exist reinstall.sh (
-    call :download_with_curl %confhome%/reinstall.sh %thisdir%reinstall.sh || goto :download_failed
+call :valid_installer "%thisdir%reinstall.sh"
+if errorlevel 1 (
+    call :download_with_curl "!confhome!/reinstall.sh" "%thisdir%reinstall.sh" || goto :download_failed
     call :chmod a+x %thisdir%reinstall.sh
 )
 
@@ -216,14 +217,26 @@ rem 下载失败时删除文件，防止下载了一部分导致下次运行时�
 del /q "%~2" 2>nul
 exit /b 1
 
-:download_with_curl
-rem 加 --insecure 防止以下错误
-rem curl: (77) error setting certificate verify locations:
-rem   CAfile: /etc/ssl/certs/ca-certificates.crt
-rem   CApath: none
-echo Download: %~1 %~2
-%SystemDrive%\cygwin\bin\curl -L --insecure "%~1" -o "%~2"
+:valid_installer
+%SystemDrive%\cygwin\bin\grep -q "^SCRIPT_VERSION=4BACD833-A585-23BA-6CBB-9AA4E08E0005" "%~1" 2>nul || exit /b 1
+%SystemDrive%\cygwin\bin\bash -n "%~1"
 exit /b
+
+:download_with_curl
+set "curlbin=%SystemDrive%\cygwin\bin\curl.exe"
+set "stage=%~2.%RANDOM%.part"
+"!curlbin!" -fsSL --connect-timeout 10 --max-time 60 "%~1" -o "!stage!" && call :valid_installer "!stage!" && goto :save_installer
+for /f "tokens=1,2,3,4 delims=/" %%A in ("!confhome:https://=!") do (
+    if /i not "%%A"=="raw.githubusercontent.com" goto :invalid_installer
+    "!curlbin!" -fsSL --retry 2 --max-time 60 -H "Accept: application/vnd.github.raw+json" "https://api.github.com/repos/%%B/%%C/contents/reinstall.sh?ref=%%D" -o "!stage!" || goto :invalid_installer
+)
+call :valid_installer "!stage!" || goto :invalid_installer
+:save_installer
+%SystemDrive%\cygwin\bin\mv -f "!stage!" "%~2"
+exit /b
+:invalid_installer
+%SystemDrive%\cygwin\bin\rm -f "!stage!"
+exit /b 1
 
 :chmod
 %SystemDrive%\cygwin\bin\chmod "%~1" "%~2"

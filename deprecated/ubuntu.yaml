@@ -26,9 +26,12 @@ autoinstall:
       done
 
       # 生成分区信息
-      xda=$(curl -L "$confhome/get-xda.sh" | sh -s)
+      printf '%s' '@@get-xda.sh@@' | base64 -d >/tmp/get-xda.sh || exit 1
+      xda=$(sh /tmp/get-xda.sh) || exit 1
+      [ -n "$xda" ] || exit 1
       export xda
-      curl -L "$confhome/deprecated/ubuntu-storage-early.sh" | sh -s
+      printf '%s' '@@ubuntu-storage-early.sh@@' | base64 -d >/tmp/ubuntu-storage-early.sh || exit 1
+      bash /tmp/ubuntu-storage-early.sh || exit 1
 
       # 要安装的版本
       # 有的镜像只有一个版本，没有 install-sources.yaml
@@ -71,13 +74,13 @@ autoinstall:
       done
 
       # Update the selected kernel even when the ISO already installed it.
-      curl -fL "$confhome/update-kernel.sh" -o /target/tmp/reinstall-update-kernel.sh || exit 1
+      printf '%s' '@@update-kernel.sh@@' | base64 -d >/target/tmp/reinstall-update-kernel.sh || exit 1
       curtin in-target --target=/target -- sh /tmp/reinstall-update-kernel.sh "linux-$kernel" || exit 1
       rm -f /target/tmp/reinstall-update-kernel.sh
 
       # 下载合并分区脚本
       cd /target
-      curl -LO $confhome/deprecated/resize.sh
+      printf '%s' '@@resize.sh@@' | base64 -d >resize.sh || exit 1
 
       # 升级 cloud-init
       # curtin in-target --target=/target -- apt update

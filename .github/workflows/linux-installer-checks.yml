@@ -19,6 +19,8 @@ jobs:
           bash -n tests/test_standard_kernel_cleanup.sh
           bash -n tests/test_debian_installer_kernel.sh
           bash -n tests/test_installer_vnc.sh
+      - name: Check offline assets and simulated Raw outages
+        run: bash tests/test_repo_assets.sh
       - name: Check Debian and Ubuntu kernel updates
         run: bash tests/test_kernel_updates.sh
       - name: Check standard kernel selection and migration

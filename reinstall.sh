@@ -11,7 +11,7 @@ confhome_cn=https://raw.githubusercontent.com/smithwhere/reinstall/main
 # confhome_cn=https://www.ghproxy.cc/https://raw.githubusercontent.com/smithwhere/reinstall/main
 
 # 用于判断 reinstall.sh 和 trans.sh 是否兼容
-SCRIPT_VERSION=4BACD833-A585-23BA-6CBB-9AA4E08E0004
+SCRIPT_VERSION=4BACD833-A585-23BA-6CBB-9AA4E08E0005
 
 # 记录要用到的 windows 程序，运行时输出删除 \r
 WINDOWS_EXES='cmd powershell wmic reg diskpart netsh bcdedit mountvol'
@@ -186,8 +186,103 @@ show_url_in_args() {
     done
 }
 
+# Resolve only GitHub refs. Custom mirrors remain under the caller's control.
+pin_repo_ref() {
+    local slug ref sha
+    [[ $confhome =~ ^https://raw\.githubusercontent\.com/([[:alnum:]_.-]+/[[:alnum:]_.-]+)/([[:alnum:]_.-]+)$ ]] || return 0
+    slug=${BASH_REMATCH[1]}
+    ref=${commit:-${BASH_REMATCH[2]}}
+    [[ $ref =~ ^[[:alnum:]_.-]+$ ]] || error_and_exit "Invalid repository ref"
+    if [[ ! $ref =~ ^[a-fA-F0-9]{40}$ ]]; then
+        sha=$(command curl -fsSL --connect-timeout 8 --max-time 20 \
+            -H 'Accept: application/vnd.github.sha' "https://api.github.com/repos/$slug/commits/$ref" || :)
+        if [[ $sha =~ ^[a-fA-F0-9]{40}$ ]]; then
+            ref=$sha
+        else
+            echo "Cannot pin $slug/$ref via API, using requested ref" >&2
+        fi
+    fi
+    confhome="https://raw.githubusercontent.com/$slug/$ref"
+}
+
+valid_repo_file() {
+    local name=$1 path=$2
+    [ -s "$path" ] || return 1
+    case "$name" in
+        logviewer.html) grep -qi '<html' "$path" && ! grep -qi 'Backend.max_conn' "$path" ;;
+        trans.sh) grep -Fq "SCRIPT_VERSION=$SCRIPT_VERSION" "$path" && bash -n "$path" ;;
+        *.sh) head -n 1 "$path" | grep -q '^#!' && bash -n "$path" ;;
+        debian.cfg) grep -q '^#_preseed_V1' "$path" && grep -q '^d-i preseed/late_command ' "$path" ;;
+        *.bat) grep -Eiq '^(@echo off|rem )' "$path" ;;
+        *.service) grep -q '^\[Service\]' "$path" ;;
+        windows-frpc.xml) tr -d '\000' <"$path" | grep -q '<Task' ;;
+        *.xml) grep -q '<\(unattend\|Task\)' "$path" ;;
+        deprecated/ubuntu.yaml | deprecated/redhat.cfg) grep -q '@@get-xda.sh@@' "$path" ;;
+        *) ! grep -Eiq '^[[:space:]]*(<!DOCTYPE html|<html|<\?xml|\{[[:space:]]*"message")' "$path" ;;
+    esac
+}
+
+render_iso_config() {
+    local root=$1 template=$2 item encoded marker
+    shift 2
+    for item in "$@"; do
+        marker="@@${item##*/}@@"
+        encoded=$(base64 <"$root/$item" | tr -d '\r\n') || return 1
+        [ -n "$encoded" ] && grep -Fq "$marker" "$root/$template" || return 1
+        sed -i "s|$marker|$encoded|g" "$root/$template" || return 1
+    done
+}
+
+# Alpine copies /configs through switch_root.
+stage_repo_assets() {
+    local dir=$1 file
+    local -a files=(ttys.sh)
+    case "$distro" in
+        dd | windows)
+            files+=(windows-driver-utils.sh windows-set-netconf.bat windows-change-rdp-port.bat
+                windows-resize.bat windows-allow-ping.bat windows-del-gpo.bat)
+            if [ "$distro" = windows ]; then
+                files+=(windows.xml windows-setup.bat download-via-browser.js)
+            fi
+            if [ -n "$frpc_config" ]; then
+                files+=(windows-frpc.bat windows-frpc.xml)
+            fi
+            ;;
+        alpine) files+=(fix-eth-name.sh fix-eth-name.initd) ;;
+        *)
+            files+=(fix-eth-name.sh fix-eth-name.service deprecated/cloud-init.yaml deprecated/cloud-init-fix-onlink.sh)
+            case "$distro" in
+                ubuntu | debian) files+=(update-kernel.sh) ;;
+            esac
+            if ! is_use_cloud_image; then
+                case "$distro" in
+                    ubuntu) files+=(deprecated/ubuntu.yaml deprecated/ubuntu-storage-early.sh get-xda.sh deprecated/resize.sh) ;;
+                    centos | almalinux | rocky | fedora | redhat) files+=(deprecated/redhat.cfg get-xda.sh deprecated/resize.sh) ;;
+                esac
+            fi
+            ;;
+    esac
+    if [ -n "$frpc_config" ]; then files+=(get-frpc-url.sh frpc.service); fi
+    mkdir -p "$dir/deprecated" || return 1
+    for file in "${files[@]}"; do
+        download_repo_file "$file" "$dir/$file" || {
+            echo "Required installer file unavailable: $file" >&2
+            return 1
+        }
+    done
+    if [ -f "$dir/deprecated/ubuntu.yaml" ]; then
+        render_iso_config "$dir" deprecated/ubuntu.yaml get-xda.sh deprecated/ubuntu-storage-early.sh update-kernel.sh deprecated/resize.sh || return 1
+    elif [ -f "$dir/deprecated/redhat.cfg" ]; then
+        render_iso_config "$dir" deprecated/redhat.cfg get-xda.sh ttys.sh deprecated/resize.sh || return 1
+    fi
+    if [ "$distro" != dd ] && [ "$distro" != alpine ]; then
+        download_repo_file logviewer.html "$dir/logviewer.html" || echo 'Skipping optional web viewer' >&2
+    fi
+}
+
 # 仅下载仓库内的辅助文件。完整下载后再输出，避免重试时拼接脚本。
 download_repo_file() (
+    local source_repo source_ref
     local file=$1 dest=${2:--} tmp url status ret attempt
     local -a headers=()
     is_have_cmd curl || install_pkg curl
@@ -196,9 +291,9 @@ download_repo_file() (
     url="$confhome/$file"
     for attempt in 1 2 3 4; do
         echo "$url" >&2
-        if status=$(command curl -fsSL --connect-timeout 10 "${headers[@]}" \
+        if status=$(command curl -fsSL --connect-timeout 10 --max-time 60 "${headers[@]}" \
             -o "$tmp" -w '%{http_code}' "$url"); then
-            if [ "$status" = 200 ] && [ -s "$tmp" ]; then
+            if [ "$status" = 200 ] && valid_repo_file "$file" "$tmp"; then
                 if [ "$dest" = - ]; then
                     cat "$tmp"
                 else
@@ -210,8 +305,10 @@ download_repo_file() (
         else
             ret=$?
         fi
-        if [ "$attempt" = 1 ] && [ "$confhome" = https://raw.githubusercontent.com/smithwhere/reinstall/main ]; then
-            url="https://api.github.com/repos/smithwhere/reinstall/contents/$file?ref=main"
+        if [ "$attempt" = 1 ] && [[ $confhome =~ ^https://raw\.githubusercontent\.com/([[:alnum:]_.-]+/[[:alnum:]_.-]+)/([[:alnum:]_.-]+)$ ]]; then
+            source_repo=${BASH_REMATCH[1]}
+            source_ref=${BASH_REMATCH[2]}
+            url="https://api.github.com/repos/$source_repo/contents/$file?ref=$source_ref"
             headers=(-H 'Accept: application/vnd.github.raw+json')
             continue
         fi
@@ -1604,7 +1701,7 @@ Continue?
             set_osvar udeb_mirror "$udeb_mirror"
             set_osvar vmlinuz "https://$initrd_mirror/$initrd_dir/linux"
             set_osvar initrd "https://$initrd_mirror/$initrd_dir/initrd.gz"
-            set_osvar ks "$confhome/debian.cfg"
+            set_osvar ks file:///reinstall.cfg
             set_osvar firmware "$cdimage_mirror/unofficial/non-free/firmware/$codename/current/firmware.cpio.gz"
             set_osvar codename "$codename"
         fi
@@ -1637,7 +1734,7 @@ Continue?
 
             set_osvar vmlinuz "$mirror/linux"
             set_osvar initrd "$mirror/initrd.gz"
-            set_osvar ks "$confhome/debian.cfg"
+            set_osvar ks file:///reinstall.cfg
             set_osvar deb_mirror "$hostname/kali"
             set_osvar udeb_mirror "$hostname/kali"
             set_osvar codename "$codename"
@@ -1713,7 +1810,7 @@ Continue?
             set_osvar iso "$iso"
 
             # ks
-            set_osvar ks "$confhome/deprecated/ubuntu.yaml"
+            set_osvar ks /isodevice/reinstall-seed/
             set_osvar minimal "$minimal"
         fi
     }
@@ -2120,7 +2217,7 @@ Continue with DD?
 
             set_osvar mirrorlist "$mirrorlist"
 
-            set_osvar ks "$confhome/deprecated/redhat.cfg"
+            set_osvar ks file:/reinstall.ks
             set_osvar vmlinuz "${mirror}images/pxeboot/vmlinuz"
             set_osvar initrd "${mirror}images/pxeboot/initrd.img"
             set_osvar squashfs "${mirror}images/install.img"
@@ -3635,7 +3732,8 @@ build_extra_cmdline() {
 
 echo_tmp_ttys() {
     if false; then
-        download_repo_file ttys.sh | sh -s "console="
+        download_repo_file ttys.sh "$tmp/ttys.sh" || return 1
+        sh "$tmp/ttys.sh" "console="
     else
         case "$basearch" in
         x86_64) echo "console=ttyS0,115200n8 console=tty0" ;;
@@ -3826,6 +3924,15 @@ Debian 安装器内核与模块源暂时不同步，请稍后重新运行；不�
 }
 
 mod_initrd_debian_kali() {
+    # Keep network-preseed timing (screen and network must already be up).
+    download_repo_file debian.cfg reinstall.cfg || return 1
+    [ -f usr/lib/fetch-url/file ] || error_and_exit "Installer lacks file:// preseed support"
+    # auto-install.sh may append the DHCP search domain to an empty URL host.
+    local preseed_hook=var/lib/dpkg/info/network-preseed.postinst
+    grep -q '^preseed preseed/url$' "$preseed_hook" || error_and_exit "Unknown network-preseed hook"
+    sed -i '/^preseed preseed\/url$/i db_set preseed/url file:///reinstall.cfg' "$preseed_hook"
+    download_repo_file logviewer.html logviewer.html || echo "Web viewer unavailable" >&2
+
     # hack 1
     # 允许设置 ipv4 onlink 网关
     sed -Ei 's,&&( onlink=),||\1,' etc/udhcpc/default.script
@@ -4416,8 +4523,6 @@ EOF
     # wget: bad header line: �
     insert_into_file init before '^exec switch_root' <<EOF
         # trans
-        # echo "wget --no-check-certificate -O- $confhome/trans.sh | /bin/ash" >\$sysroot/etc/local.d/trans.start
-        # wget --no-check-certificate -O \$sysroot/etc/local.d/trans.start $confhome/trans.sh
         cp /trans.sh \$sysroot/etc/local.d/trans.start
         chmod a+x \$sysroot/etc/local.d/trans.start
         ln -s /etc/init.d/local \$sysroot/etc/runlevels/default/
@@ -4507,13 +4612,14 @@ This script is outdated, please download reinstall.sh again.
     if is_distro_like_debian $nextos_distro; then
         mod_initrd_debian_kali
     else
+        stage_repo_assets "$initrd_dir/configs/repo" || error_and_exit "Unable to stage installer files"
         mod_initrd_$nextos_distro
     fi
 
     # 添加自定义 windows 驱动
     if [ "$distro" = windows ] && [ -n "$custom_infs" ]; then
         # shellcheck disable=SC1090
-        . <(download_repo_file windows-driver-utils.sh)
+        . "$initrd_dir/configs/repo/windows-driver-utils.sh"
         echo "$custom_infs" | while read -r inf; do
             parse_inf_and_cp_driever "$inf" "$initrd_dir/custom_drivers" "$basearch_alt" true
         done
@@ -4658,20 +4764,6 @@ init_basearch() {
 }
 
 init_confhome() {
-    # 设置 confhome
-    # 未测试
-    if false && [[ "$confhome" = http*://raw.githubusercontent.com/* ]]; then
-        repo=$(echo $confhome | cut -d/ -f4,5)
-        branch=$(echo $confhome | cut -d/ -f6)
-        # 避免脚本更新时，文件不同步造成错误
-        if [ -z "$commit" ]; then
-            commit=$(curl -L https://api.github.com/repos/$repo/git/refs/heads/$branch |
-                grep '"sha"' | grep -Eo '[0-9a-f]{40}')
-        fi
-        # shellcheck disable=SC2001
-        confhome=$(echo "$confhome" | sed "s/main$/$commit/")
-    fi
-
     # 设置国内代理
     # 要在使用 wmic 前设置，否则国内机器会从国外源下载 wmic.ps1
     # gitee 不支持ipv6
@@ -5330,6 +5422,8 @@ EOF
     esac
 done
 
+pin_repo_ref
+
 # 检查必须的参数
 validate_custom_network_options
 verify_os_args
@@ -5433,6 +5527,19 @@ fi
 # 修改 alpine debian kali initrd
 if [ "$nextos_distro" = alpine ] || is_distro_like_debian "$nextos_distro"; then
     mod_initrd
+elif is_distro_like_redhat "$nextos_distro"; then
+    # Anaconda reads inst.ks=file:/reinstall.ks from the extra initramfs.
+    install_pkg cpio gzip
+    mkdir -p "$tmp/ks/deprecated"
+    for asset in deprecated/redhat.cfg get-xda.sh ttys.sh deprecated/resize.sh; do
+        download_repo_file "$asset" "$tmp/ks/$asset" || error_and_exit "Cannot stage $asset"
+    done
+    render_iso_config "$tmp/ks" deprecated/redhat.cfg get-xda.sh ttys.sh deprecated/resize.sh || error_and_exit "Cannot prepare Kickstart"
+    (set -o pipefail
+        cd "$tmp/ks" || exit 1
+        cp deprecated/redhat.cfg reinstall.ks || exit 1
+        echo reinstall.ks | cpio -o -H newc | gzip -c >>/reinstall-initrd
+    ) || error_and_exit "Cannot pack Kickstart"
 fi
 
 # 将内核/netboot.xyz.lkrn 放到正确的位置

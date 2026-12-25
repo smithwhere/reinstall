@@ -91,7 +91,7 @@
 在 Bash 中复制执行下面的命令。它优先使用 curl，未安装 curl 时使用 wget。若 GitHub Raw 返回 503、下载中断或脚本检查失败，命令会自动改用 GitHub API。
 
 ```bash
-( ref=main; tmp=$(mktemp ./reinstall.sh.XXXXXXXX) || exit 1; trap 'rm -f "$tmp"' EXIT; for url in "https://raw.githubusercontent.com/smithwhere/reinstall/$ref/reinstall.sh"  "https://api.github.com/repos/smithwhere/reinstall/contents/reinstall.sh?ref=$ref"; do if command -v curl >/dev/null; then curl -fsSL --connect-timeout 10 --max-time 60 -H 'Accept: application/vnd.github.raw+json' -o "$tmp" "$url" || continue; else wget -T 15 -t 2 --header='Accept: application/vnd.github.raw+json' -O "$tmp" "$url" || continue; fi; grep -q '^#!' "$tmp" && grep -q '^confhome=' "$tmp" && bash -n "$tmp" || continue; mv -f "$tmp" reinstall.sh || exit 1; echo '已下载并检查 reinstall.sh'; exit 0; done; echo '下载失败，请勿运行 reinstall.sh' >&2; exit 1 )
+( ref=main; tmp=$(mktemp ./reinstall.sh.XXXXXXXX) || exit 1; trap 'rm -f "$tmp"' EXIT; for url in "https://raw.githubusercontent.com/smithwhere/reinstall/$ref/reinstall.sh"  "https://api.github.com/repos/smithwhere/reinstall/contents/reinstall.sh?ref=$ref"; do if command -v curl >/dev/null; then curl -fsSL --connect-timeout 10 --max-time 60 -H 'Accept: application/vnd.github.raw+json' -o "$tmp" "$url" || continue; else wget -T 15 -t 2 --header='Accept: application/vnd.github.raw+json' -O "$tmp" "$url" || continue; fi; grep -q '^#!' "$tmp" && grep -q '^confhome=' "$tmp" && { [ "$ref" != main ] || grep -q '^stage_repo_assets()' "$tmp"; } && bash -n "$tmp" || continue; mv -f "$tmp" reinstall.sh || exit 1; echo '已下载并检查 reinstall.sh'; exit 0; done; echo '下载失败，请勿运行 reinstall.sh' >&2; exit 1 )
 ```
 
 命令会先检查脚本头、配置项和 Bash 语法，通过后才替换当前目录的 `reinstall.sh`。如果两个来源都失败，请勿继续安装。
@@ -99,9 +99,6 @@
 要合并为一条安装命令，请在最后的 `)` 后追加 ` && bash reinstall.sh debian 13`，按需调整系统和参数。这样只有下载和检查成功后才会启动安装。
 
 ## 下载（当前系统是 <img width="20" height="20" src="https://blogs.windows.com/wp-content/uploads/prod/2022/09/cropped-Windows11IconTransparent512-32x32.png" /> Windows）
-
-> [!IMPORTANT]
-> 请先关闭 `Windows Defender` 的 `实时保护` 功能。该功能会阻止 `certutil` 下载任何文件。
 
 <details>
 
@@ -111,7 +108,7 @@
 
 用 IE 下载 (先在 IE 高级设置里启用 TLS 1.2)，或者通过远程桌面，将这两个文件保存到同一个目录
 
-- <https://raw.githubusercontent.com/bin456789/reinstall/main/reinstall.bat>
+- <https://raw.githubusercontent.com/smithwhere/reinstall/main/reinstall.bat>
 
 - <https://www.cygwin.com/setup-x86.exe>
 
@@ -119,19 +116,27 @@
 
 </details>
 
-国外服务器：
+在 PowerShell 运行以下命令。下载成功后，在同一目录打开 cmd 运行安装命令。
 
-```batch
-certutil -urlcache -f -split https://raw.githubusercontent.com/bin456789/reinstall/main/reinstall.bat
-```
-
-国内服务器：
-
-```batch
-certutil -urlcache -f -split https://cnb.cool/bin456789/reinstall/-/git/raw/main/reinstall.bat
+```powershell
+$stage = Join-Path $PWD ([IO.Path]::GetRandomFileName())
+try {
+    foreach ($url in 'https://raw.githubusercontent.com/smithwhere/reinstall/main/reinstall.bat', 'https://api.github.com/repos/smithwhere/reinstall/contents/reinstall.bat?ref=main') {
+        try {
+            Invoke-WebRequest -UseBasicParsing -Uri $url -Headers @{Accept='application/vnd.github.raw+json'} -OutFile $stage -ErrorAction Stop
+            $first = Get-Content -LiteralPath $stage -TotalCount 1
+            if ($first -ne '@echo off' -or !(Select-String -LiteralPath $stage -SimpleMatch ':valid_installer' -Quiet)) { continue }
+            Move-Item -LiteralPath $stage -Destination ./reinstall.bat -Force -ErrorAction Stop
+            return
+        } catch { Write-Warning $_ }
+    }
+    throw 'Download failed. Do not run reinstall.bat.'
+} finally { Remove-Item -LiteralPath $stage -ErrorAction SilentlyContinue }
 ```
 
 ## 使用
+
+安装前会准备本次安装所需的仓库文件。GitHub API 可用时，辅助文件使用同一个提交。更新时请同时更新本地的 reinstall.sh 和 reinstall.bat。系统镜像、软件源和第三方驱动仍需要网络。
 
 **所有功能** 都可在 Linux / Windows 下运行
 

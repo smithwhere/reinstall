@@ -86,22 +86,13 @@ The system requirements for the target system are as follows:
 
 ## Download (Current system is <img width="20" height="20" src="https://www.kernel.org/theme/images/logos/favicon.png" /> Linux)
 
-For server outside China:
+Paste the following command in Bash. It tries GitHub Raw and the GitHub API, checks the script and replaces the local copy only on success.
 
 ```bash
-curl -O https://raw.githubusercontent.com/bin456789/reinstall/main/reinstall.sh || wget -O ${_##*/} $_
-```
-
-For server inside China:
-
-```bash
-curl -O https://cnb.cool/bin456789/reinstall/-/git/raw/main/reinstall.sh || wget -O ${_##*/} $_
+( ref=main; tmp=$(mktemp ./reinstall.sh.XXXXXXXX) || exit 1; trap 'rm -f "$tmp"' EXIT; for url in "https://raw.githubusercontent.com/smithwhere/reinstall/$ref/reinstall.sh"  "https://api.github.com/repos/smithwhere/reinstall/contents/reinstall.sh?ref=$ref"; do if command -v curl >/dev/null; then curl -fsSL --connect-timeout 10 --max-time 60 -H 'Accept: application/vnd.github.raw+json' -o "$tmp" "$url" || continue; else wget -T 15 -t 2 --header='Accept: application/vnd.github.raw+json' -O "$tmp" "$url" || continue; fi; grep -q '^#!' "$tmp" && grep -q '^confhome=' "$tmp" && { [ "$ref" != main ] || grep -q '^stage_repo_assets()' "$tmp"; } && bash -n "$tmp" || continue; mv -f "$tmp" reinstall.sh || exit 1; echo 'Checked reinstall.sh'; exit 0; done; echo 'Download failed. Do not run reinstall.sh.' >&2; exit 1 )
 ```
 
 ## Download (Current system is <img width="20" height="20" src="https://blogs.windows.com/wp-content/uploads/prod/2022/09/cropped-Windows11IconTransparent512-32x32.png" /> Windows)
-
-> [!IMPORTANT]
-> Before proceeding, please disable the 'Real-time protection' feature in `Windows Defender`. This feature may prevent `certutil` from downloading any files.
 
 <details>
 
@@ -111,7 +102,7 @@ Due to lack of support for TLS 1.2, SHA-256, or outdated root certificates, Wind
 
 Use Internet Explorer (enable TLS 1.2 in IE's advanced settings first) to download, or use Remote Desktop to save the following two files into the same directory:
 
-- <https://raw.githubusercontent.com/bin456789/reinstall/main/reinstall.bat>
+- <https://raw.githubusercontent.com/smithwhere/reinstall/main/reinstall.bat>
 
 - <https://www.cygwin.com/setup-x86.exe>
 
@@ -119,19 +110,27 @@ To use, run the downloaded `reinstall.bat`.
 
 </details>
 
-For server outside China:
+Run this in PowerShell. After a successful download, open cmd in the same directory to run the installer.
 
-```batch
-certutil -urlcache -f -split https://raw.githubusercontent.com/bin456789/reinstall/main/reinstall.bat
-```
-
-For server inside China:
-
-```batch
-certutil -urlcache -f -split https://cnb.cool/bin456789/reinstall/-/git/raw/main/reinstall.bat
+```powershell
+$stage = Join-Path $PWD ([IO.Path]::GetRandomFileName())
+try {
+    foreach ($url in 'https://raw.githubusercontent.com/smithwhere/reinstall/main/reinstall.bat', 'https://api.github.com/repos/smithwhere/reinstall/contents/reinstall.bat?ref=main') {
+        try {
+            Invoke-WebRequest -UseBasicParsing -Uri $url -Headers @{Accept='application/vnd.github.raw+json'} -OutFile $stage -ErrorAction Stop
+            $first = Get-Content -LiteralPath $stage -TotalCount 1
+            if ($first -ne '@echo off' -or !(Select-String -LiteralPath $stage -SimpleMatch ':valid_installer' -Quiet)) { continue }
+            Move-Item -LiteralPath $stage -Destination ./reinstall.bat -Force -ErrorAction Stop
+            return
+        } catch { Write-Warning $_ }
+    }
+    throw 'Download failed. Do not run reinstall.bat.'
+} finally { Remove-Item -LiteralPath $stage -ErrorAction SilentlyContinue }
 ```
 
 ## Usage
+
+The installer stages repository files before reboot and pins companion files to one commit when the GitHub API is available. Refresh both reinstall.sh and reinstall.bat when upgrading. OS images, package mirrors and third-party drivers still need network access.
 
 **All features** can be used on both Linux and Windows.
 
@@ -611,13 +610,12 @@ According to the Law of Bug Conservation, fixing old bugs often introduces new o
 
 If a bug occurs, try using an older version to see if it works.
 
-Go to <https://github.com/bin456789/reinstall/commits/main> and find the old version’s `commit_id` on the right side.
+Go to <https://github.com/smithwhere/reinstall/commits/main> and find the old version’s `commit_id` on the right side.
 
-Replace `xxxxxxxx` in the script below with the `commit_id` of an older version and run the script.
+Use the Linux download command above with the commit ID in place of main in the ref assignment. After it succeeds, use the same commit ID for the companion files.
 
 ```bash
 commit_id=xxxxxxxx
-curl -O https://raw.githubusercontent.com/bin456789/reinstall/$commit_id/reinstall.sh || wget -O ${_##*/} $_
 sed -i "/^confhome.*main$/s/main/$commit_id/" reinstall.sh
 bash reinstall.sh ...
 ```
