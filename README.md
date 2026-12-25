@@ -86,17 +86,17 @@
 
 ## 下载（当前系统是 <img width="20" height="20" src="https://www.kernel.org/theme/images/logos/favicon.png" /> Linux）
 
-国外服务器：
+### Linux 一键下载
+
+在 Bash 中复制执行下面的命令。它优先使用 curl，未安装 curl 时使用 wget。若 GitHub Raw 返回 503、下载中断或脚本检查失败，命令会自动改用 GitHub API。
 
 ```bash
-curl -O https://raw.githubusercontent.com/bin456789/reinstall/main/reinstall.sh || wget -O ${_##*/} $_
+( ref=main; tmp=$(mktemp ./reinstall.sh.XXXXXXXX) || exit 1; trap 'rm -f "$tmp"' EXIT; for url in "https://raw.githubusercontent.com/smithwhere/reinstall/$ref/reinstall.sh"  "https://api.github.com/repos/smithwhere/reinstall/contents/reinstall.sh?ref=$ref"; do if command -v curl >/dev/null; then curl -fsSL --connect-timeout 10 --max-time 60 -H 'Accept: application/vnd.github.raw+json' -o "$tmp" "$url" || continue; else wget -T 15 -t 2 --header='Accept: application/vnd.github.raw+json' -O "$tmp" "$url" || continue; fi; grep -q '^#!' "$tmp" && grep -q '^confhome=' "$tmp" && bash -n "$tmp" || continue; mv -f "$tmp" reinstall.sh || exit 1; echo '已下载并检查 reinstall.sh'; exit 0; done; echo '下载失败，请勿运行 reinstall.sh' >&2; exit 1 )
 ```
 
-国内服务器：
+命令会先检查脚本头、配置项和 Bash 语法，通过后才替换当前目录的 `reinstall.sh`。如果两个来源都失败，请勿继续安装。
 
-```bash
-curl -O https://cnb.cool/bin456789/reinstall/-/git/raw/main/reinstall.sh || wget -O ${_##*/} $_
-```
+要合并为一条安装命令，请在最后的 `)` 后追加 ` && bash reinstall.sh debian 13`，按需调整系统和参数。这样只有下载和检查成功后才会启动安装。
 
 ## 下载（当前系统是 <img width="20" height="20" src="https://blogs.windows.com/wp-content/uploads/prod/2022/09/cropped-Windows11IconTransparent512-32x32.png" /> Windows）
 
@@ -619,13 +619,10 @@ bash reinstall.sh reset
 
 如果脚本出现问题，可以试下旧版本是否正常
 
-从 <https://github.com/bin456789/reinstall/commits/main> 右侧找到旧版本的 `commit_id`
-
-将下面脚本的 `xxxxxxxx` 替换成旧版本的 `commit_id` 并运行脚本
+从 [提交记录](https://github.com/smithwhere/reinstall/commits/main) 复制目标版本的完整提交 ID。将上方 Linux 下载命令中的 `ref=main` 改为 `ref=提交ID` 后执行。下载成功后，将下面的 `xxxxxxxx` 换成同一个提交 ID，使辅助文件与脚本版本一致。
 
 ```bash
 commit_id=xxxxxxxx
-curl -O https://raw.githubusercontent.com/bin456789/reinstall/$commit_id/reinstall.sh || wget -O ${_##*/} $_
 sed -i "/^confhome.*main$/s/main/$commit_id/" reinstall.sh
 bash reinstall.sh ...
 ```
