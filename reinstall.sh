@@ -4033,6 +4033,12 @@ EOF
     # 在 debian installer 中判断能否用云内核
     create_can_use_cloud_kernel_sh can_use_cloud_kernel.sh
 
+    # Debian 收尾阶段直接使用 initrd 内的脚本，避免分区后再依赖 GitHub。
+    if [ "$nextos_distro" = debian ]; then
+        download_repo_file update-kernel.sh update-kernel.sh || return 1
+        grep -q '^#!/bin/sh' update-kernel.sh && sh -n update-kernel.sh || return 1
+    fi
+
     # 下载 fix-eth-name 脚本
     download_repo_file fix-eth-name.sh fix-eth-name.sh
     download_repo_file fix-eth-name.service fix-eth-name.service
