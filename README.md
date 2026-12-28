@@ -121,19 +121,7 @@ curl -fL --retry 3 -o reinstall.sh 'https://raw.githubusercontent.com/smithwhere
 在 PowerShell 运行以下命令。下载成功后，在同一目录打开 cmd 运行安装命令。
 
 ```powershell
-$stage = Join-Path $PWD ([IO.Path]::GetRandomFileName())
-try {
-    foreach ($url in 'https://raw.githubusercontent.com/smithwhere/reinstall/main/reinstall.bat', 'https://api.github.com/repos/smithwhere/reinstall/contents/reinstall.bat?ref=main') {
-        try {
-            Invoke-WebRequest -UseBasicParsing -Uri $url -Headers @{Accept='application/vnd.github.raw+json'} -OutFile $stage -ErrorAction Stop
-            $first = Get-Content -LiteralPath $stage -TotalCount 1
-            if ($first -ne '@echo off' -or !(Select-String -LiteralPath $stage -SimpleMatch ':valid_installer' -Quiet)) { continue }
-            Move-Item -LiteralPath $stage -Destination ./reinstall.bat -Force -ErrorAction Stop
-            return
-        } catch { Write-Warning $_ }
-    }
-    throw 'Download failed. Do not run reinstall.bat.'
-} finally { Remove-Item -LiteralPath $stage -ErrorAction SilentlyContinue }
+certutil -urlcache -f -split https://raw.githubusercontent.com/smithwhere/reinstall/main/reinstall.bat
 ```
 
 ## 使用
