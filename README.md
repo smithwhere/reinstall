@@ -125,7 +125,7 @@ certutil -urlcache -f -split https://raw.githubusercontent.com/smithwhere/reinst
 
 第二步：下载成功后，运行 cmd，再运行下面命令：
 ```powershell
-.\reinstall.bat debian 13 --username root --password "password" --ssh-port 22 --timezone America/Los_Angeles --dns '1.1.1.1 1.0.0.1' --ethx --hostname Debian --static-ipv4 --install 'sudo curl wget git vim'
+.\reinstall.bat debian 13 --username root --password "password" --ssh-port 22 --timezone America/Los_Angeles --dns '1.1.1.1 1.0.0.1' --ethx --hostname Debian --static-ipv4 --install 'sudo curl wget git vim' && shutdown /r /t 0
 ```
 
 ## 使用
