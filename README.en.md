@@ -94,6 +94,8 @@ Paste the following command in Bash. It tries GitHub Raw and the GitHub API, che
 
 ## Download (Current system is <img width="20" height="20" src="https://blogs.windows.com/wp-content/uploads/prod/2022/09/cropped-Windows11IconTransparent512-32x32.png" /> Windows)
 
+> Do not download with `curl -O ...` and execute `reinstall.sh` directly, and do not rely on `wget -O reinstall.sh $_`. Without `-f`, curl can save an HTTP error page as if the download succeeded. The command above checks the response, script header and Bash syntax before replacing the file.
+
 <details>
 
 <summary>Resolving Script Download Issues on Windows 7</summary>

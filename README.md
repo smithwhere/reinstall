@@ -96,6 +96,8 @@
 
 命令会先检查脚本头、配置项和 Bash 语法，通过后才替换当前目录的 `reinstall.sh`。如果两个来源都失败，请勿继续安装。
 
+> 不要使用 `curl -O ...` 后直接执行 `reinstall.sh`，也不要依赖 `wget -O reinstall.sh $_`。`curl -O` 默认不会因为 HTTP 错误退出，错误页可能被保存为脚本。上面的命令会检查响应、脚本头和 Bash 语法，校验失败时不会运行文件。
+
 要合并为一条安装命令，请在最后的 `)` 后追加 ` && bash reinstall.sh debian 13`，按需调整系统和参数。这样只有下载和检查成功后才会启动安装。
 
 ## 下载（当前系统是 <img width="20" height="20" src="https://blogs.windows.com/wp-content/uploads/prod/2022/09/cropped-Windows11IconTransparent512-32x32.png" /> Windows）
