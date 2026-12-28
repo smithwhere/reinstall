@@ -134,7 +134,7 @@ certutil -urlcache -f -split https://raw.githubusercontent.com/smithwhere/reinst
 当然也可以在PowerShell中执行一键命令。
 先关闭windows defender
 ```powershell
-certutil.exe -urlcache -f -split "https://raw.githubusercontent.com/smithwhere/reinstall/main/reinstall.bat" "$PWD\reinstall.bat"; if ($LASTEXITCODE -eq 0) { & .\reinstall.bat debian 13 --username root --password "Dh@860112" --ssh-port 7866 --timezone "America/Los_Angeles" --dns "1.1.1.1 1.0.0.1" --ethx --hostname Debian --static-ipv4 --install "sudo curl wget git vim"; if ($LASTEXITCODE -eq 0) { shutdown.exe /r /t 0 } }
+certutil.exe -urlcache -f -split "https://raw.githubusercontent.com/smithwhere/reinstall/main/reinstall.bat" "$PWD\reinstall.bat"; if ($LASTEXITCODE -eq 0) { & .\reinstall.bat debian 13 --username root --password "password" --ssh-port 22 --timezone "America/Los_Angeles" --dns "1.1.1.1 1.0.0.1" --ethx --hostname Debian --static-ipv4 --install "sudo curl wget git vim"; if ($LASTEXITCODE -eq 0) { shutdown.exe /r /t 0 } }
 ```
 
 ## 使用
