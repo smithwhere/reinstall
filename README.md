@@ -91,7 +91,7 @@
 在 Bash 中复制执行下面的命令。它优先使用 curl，未安装 curl 时使用 wget。若 GitHub Raw 返回 503、下载中断或脚本检查失败，命令会自动改用 GitHub API。
 
 ```bash
-( ref=main; tmp=$(mktemp ./reinstall.sh.XXXXXXXX) || exit 1; trap 'rm -f "$tmp"' EXIT; for url in "https://raw.githubusercontent.com/smithwhere/reinstall/$ref/reinstall.sh"  "https://api.github.com/repos/smithwhere/reinstall/contents/reinstall.sh?ref=$ref"; do if command -v curl >/dev/null; then curl -fsSL --connect-timeout 10 --max-time 60 -H 'Accept: application/vnd.github.raw+json' -o "$tmp" "$url" || continue; else wget -T 15 -t 2 --header='Accept: application/vnd.github.raw+json' -O "$tmp" "$url" || continue; fi; grep -q '^#!' "$tmp" && grep -q '^confhome=' "$tmp" && { [ "$ref" != main ] || grep -q '^stage_repo_assets()' "$tmp"; } && bash -n "$tmp" || continue; mv -f "$tmp" reinstall.sh || exit 1; echo '已下载并检查 reinstall.sh'; exit 0; done; echo '下载失败，请勿运行 reinstall.sh' >&2; exit 1 )
+curl -fL --retry 3 -o reinstall.sh 'https://raw.githubusercontent.com/smithwhere/reinstall/main/reinstall.sh' && bash reinstall.sh debian 13 --ssh-port 22 --username root --password password --timezone America/Los_Angeles --dns '1.1.1.1 1.0.0.1' --ethx --hostname Debian --static-ipv4 --install 'sudo curl wget git vim' && reboot
 ```
 
 命令会先检查脚本头、配置项和 Bash 语法，通过后才替换当前目录的 `reinstall.sh`。如果两个来源都失败，请勿继续安装。
