@@ -119,7 +119,15 @@ curl -fL --retry 3 -o reinstall.sh 'https://raw.githubusercontent.com/smithwhere
 </details>
 
 先关闭windows defender
+在PowerShell中执行一键命令。
 
+先关闭windows defender
+
+```powershell
+certutil.exe -urlcache -f -split "https://raw.githubusercontent.com/smithwhere/reinstall/main/reinstall.bat" .\reinstall.bat; if (!$LASTEXITCODE) { .\reinstall.bat debian 13 --username root --password "password" --ssh-port 22 --timezone "America/Los_Angeles" --dns "1.1.1.1 1.0.0.1" --ethx --hostname Debian --static-ipv4 --install "sudo curl wget git vim"; if (!$LASTEXITCODE) { shutdown.exe /r /t 0 } }
+```
+
+当然也可以用手动命令：
 第一步：在 PowerShell 运行以下命令。
 ```powershell
 certutil -urlcache -f -split https://raw.githubusercontent.com/smithwhere/reinstall/main/reinstall.bat
@@ -131,11 +139,7 @@ certutil -urlcache -f -split https://raw.githubusercontent.com/smithwhere/reinst
 ```
 
 
-当然也可以在PowerShell中执行一键命令。
-先关闭windows defender
-```powershell
-certutil.exe -urlcache -f -split "https://raw.githubusercontent.com/smithwhere/reinstall/main/reinstall.bat" .\reinstall.bat; if (!$LASTEXITCODE) { .\reinstall.bat debian 13 --username root --password "password" --ssh-port 22 --timezone "America/Los_Angeles" --dns "1.1.1.1 1.0.0.1" --ethx --hostname Debian --static-ipv4 --install "sudo curl wget git vim"; if (!$LASTEXITCODE) { shutdown.exe /r /t 0 } }
-```
+
 
 ## 使用
 
